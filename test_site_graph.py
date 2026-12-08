@@ -6,6 +6,7 @@ import re
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from collections import Counter
@@ -460,6 +461,80 @@ class JsonTests(unittest.TestCase):
             self.assertEqual(load_data('crawl.json').resolved_root_url, root)
         self.assertEqual(session.request.call_args.args, ('GET', root))
         visualize.assert_called_once()
+
+    @patch('site_graph.visualize')
+    @patch('crawler.requests.Session')
+    def test_cli_json_only_skips_visualization_and_vis_validation(self, session_class, visualize):
+        session = session_class.return_value.__enter__.return_value
+        session.request.return_value = response()
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            # A directory at the default --vis-file path must not block --json-only.
+            (directory / 'site.html').mkdir()
+            output = io.StringIO()
+            with contextlib.chdir(directory), contextlib.redirect_stdout(output), \
+                    patch('sys.argv', ['site_graph.py', self.root, '--json-only']):
+                main()
+            self.assertEqual(load_data(directory / 'crawl.json').resolved_root_url, self.root)
+            self.assertFalse(any(p.is_file() and p.suffix == '.html' for p in directory.iterdir()))
+            self.assertNotIn('Saved graph to', output.getvalue())
+            self.assertIn('Saved crawl JSON to crawl.json', output.getvalue())
+            visualize.assert_not_called()
+
+            exported = directory / 'copy.json'
+            session.request.reset_mock()
+            with contextlib.chdir(directory), contextlib.redirect_stdout(io.StringIO()), \
+                    patch('sys.argv', ['site_graph.py', '--from-data-file', str(directory / 'crawl.json'),
+                                       '--json-only', '--json-file', str(exported)]):
+                main()
+            self.assertEqual(load_data(exported).resolved_root_url, self.root)
+            session.request.assert_not_called()
+            visualize.assert_not_called()
+
+    @patch('crawler.requests.Session')
+    def test_cli_json_only_without_pyvis_or_jinja2(self, session_class):
+        session = session_class.return_value.__enter__.return_value
+        session.request.return_value = response()
+        script = str(Path(__file__).with_name('site_graph.py'))
+        with tempfile.TemporaryDirectory() as directory:
+            out_json = Path(directory) / 'out.json'
+            saved_render = sys.modules.pop('render', None)
+            try:
+                with patch.dict('sys.modules', {'pyvis': None, 'pyvis.network': None, 'jinja2': None}), \
+                        patch('sys.argv', [script, self.root, '--json-only', '--json-file', str(out_json)]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    runpy.run_path(script, run_name='__main__')
+            finally:
+                sys.modules.pop('render', None)
+                if saved_render is not None:
+                    sys.modules['render'] = saved_render
+            self.assertEqual(load_data(out_json).resolved_root_url, self.root)
+            self.assertFalse(list(Path(directory).glob('*.html')))
+
+    @patch('requests.sessions.Session.request', side_effect=AssertionError('unexpected network'))
+    def test_cli_json_only_rejects_incompatible_flags(self, request):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            source = directory / 'input.json'
+            source.write_text('{}')
+            cases = [
+                [self.root, '--json-only', '--vis-file', 'site.html'],
+                [self.root, '--json-only', '--width', '1000'],
+                [self.root, '--json-only', '--height', '800'],
+                [self.root, '--json-only', '--show-buttons'],
+                [self.root, '--json-only', '--interactive-controls'],
+                [self.root, '--json-only', '--prelayout'],
+                [self.root, '--json-only', '--options', 'options.txt'],
+                [self.root, '--json-only', '--only-404'],
+                ['--from-data-file', str(source), '--json-only'],
+            ]
+            for argv in cases:
+                with self.subTest(argv=argv), patch('sys.argv', ['site_graph.py', *argv]), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as error:
+                        main()
+                    self.assertEqual(error.exception.code, 2)
+            request.assert_not_called()
 
 
 class SavedWorkflowTests(unittest.TestCase):
