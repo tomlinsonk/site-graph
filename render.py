@@ -7,8 +7,15 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
-from jinja2 import ChoiceLoader, DictLoader
-from pyvis.network import Network
+try:
+    from jinja2 import ChoiceLoader, DictLoader
+except ImportError:
+    ChoiceLoader = DictLoader = None
+
+try:
+    from pyvis.network import Network
+except ImportError:
+    Network = None
 
 INTERNAL_COLOR = '#0072BB'
 EXTERNAL_COLOR = '#FF9F40'
@@ -92,15 +99,23 @@ def prepare_graph_template(net, interactive):
     for name in ['graph_layout.html'] + (['interactive_controls.html'] if interactive else []):
         content = Path(__file__).with_name(name).read_text(encoding='utf-8')
         template = template.replace('</body>', content + '\n</body>')
-    net.templateEnv.loader = ChoiceLoader([
-        DictLoader({'site_graph.html': template}), net.templateEnv.loader,
+    if ChoiceLoader is None or DictLoader is None:
+        from jinja2 import ChoiceLoader as _ChoiceLoader, DictLoader as _DictLoader
+    else:
+        _ChoiceLoader, _DictLoader = ChoiceLoader, DictLoader
+    net.templateEnv.loader = _ChoiceLoader([
+        _DictLoader({'site_graph.html': template}), net.templateEnv.loader,
     ])
     net.path = 'site_graph.html'
 
 
 def visualize(result, args):
-    net = Network(width=f'{args.width}px', height=f'{args.height}px', directed=True,
-                  cdn_resources='remote')
+    if Network is None:
+        from pyvis.network import Network as _Network
+    else:
+        _Network = Network
+    net = _Network(width=f'{args.width}px', height=f'{args.height}px', directed=True,
+                   cdn_resources='remote')
     net.options.edges.smooth.enabled = False
     net.add_nodes(result.graph_nodes())
     for source, target in sorted(result.edges):

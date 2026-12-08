@@ -11,14 +11,15 @@ from render import read_options, visualize
 def main():
     parser = argparse.ArgumentParser(description='Visualize the link graph of a website.')
     parser.add_argument('site_url', nargs='?', default='', help='base URL of the website')
-    parser.add_argument('--vis-file', default='site.html', help='HTML graph output (default: site.html)')
+    parser.add_argument('--vis-file', default=None, help='HTML graph output (default: site.html)')
     parser.add_argument('--json-file', help='JSON output (default: crawl.json for a new crawl; none for saved data)')
+    parser.add_argument('--json-only', action='store_true', help='write crawl JSON without generating HTML visualization')
     parser.add_argument('--from-data-file', help='render saved JSON without network requests')
     parser.add_argument('--visit-external', action='store_true', help='detect broken external links (slower)')
     parser.add_argument('--workers', type=int, default=4, help='parallel external checks (default: 4)')
     parser.add_argument('--keep-queries', action='store_true', help='keep internal query strings; always remove fragments')
-    parser.add_argument('--width', type=int, default=1000, help='graph width in pixels (default: 1000)')
-    parser.add_argument('--height', type=int, default=800, help='graph height in pixels (default: 800)')
+    parser.add_argument('--width', type=int, default=None, help='graph width in pixels (default: 1000)')
+    parser.add_argument('--height', type=int, default=None, help='graph height in pixels (default: 800)')
     parser.add_argument('--show-buttons', action='store_true', help='show visualization settings UI')
     parser.add_argument('--interactive-controls', action='store_true', help='add URL search, filters, legend and neighbor selection')
     parser.add_argument('--prelayout', action='store_true', help='compute positions in headless Chromium before saving HTML (requires Playwright)')
@@ -28,18 +29,42 @@ def main():
 
     if args.workers < 1:
         parser.error('--workers must be at least 1')
-    if args.width < 1 or args.height < 1:
-        parser.error('--width and --height must be positive')
-    if not args.vis_file.endswith('.html'):
-        parser.error('--vis-file must end in .html')
-    if args.show_buttons and args.options:
-        parser.error('--show-buttons and --options cannot be combined')
+    if args.json_only:
+        incompatible = [
+            flag for flag, used in (
+                ('--vis-file', args.vis_file is not None),
+                ('--width', args.width is not None),
+                ('--height', args.height is not None),
+                ('--show-buttons', args.show_buttons),
+                ('--interactive-controls', args.interactive_controls),
+                ('--prelayout', args.prelayout),
+                ('--options', args.options is not None),
+                ('--only-404', args.only_404),
+            ) if used
+        ]
+        if incompatible:
+            parser.error(f'--json-only cannot be combined with {", ".join(incompatible)}')
+        if args.from_data_file and args.json_file is None:
+            parser.error('--json-only with --from-data-file requires --json-file')
+    else:
+        if args.vis_file is None:
+            args.vis_file = 'site.html'
+        if args.width is None:
+            args.width = 1000
+        if args.height is None:
+            args.height = 800
+        if args.width < 1 or args.height < 1:
+            parser.error('--width and --height must be positive')
+        if not args.vis_file.endswith('.html'):
+            parser.error('--vis-file must end in .html')
+        if args.show_buttons and args.options:
+            parser.error('--show-buttons and --options cannot be combined')
     if args.from_data_file and (args.site_url or args.visit_external or args.keep_queries):
         parser.error('--from-data-file cannot be combined with a site URL, --visit-external, or --keep-queries')
 
     if not args.from_data_file and args.json_file is None:
         args.json_file = 'crawl.json'
-    outputs = [args.vis_file]
+    outputs = [] if args.json_only else [args.vis_file]
     if args.json_file:
         outputs.append(args.json_file)
     inputs = [value for value in (args.options, args.from_data_file) if value]
@@ -65,10 +90,12 @@ def main():
             write_json(result, args.json_file)
             print(f'Saved crawl JSON to {args.json_file}')
         print(summarize(result))
-        visualize(result, args)
+        if not args.json_only:
+            visualize(result, args)
     except (ValueError, OSError) as error:
         parser.exit(1, f'Error: {error}\n')
-    print('Saved graph to', args.vis_file)
+    if not args.json_only:
+        print('Saved graph to', args.vis_file)
 
 
 if __name__ == '__main__':

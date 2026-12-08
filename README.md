@@ -29,7 +29,7 @@ pip3 install -r requirements.txt
 python3 site_graph.py https://www.kirantomlinson.com/
 ```
 Replace the URL with the site you want to graph. This saves the visualization to `site.html` and the crawl data to `crawl.json`.
-Use `--vis-file` and `--json-file` to change the filenames.
+Use `--vis-file` and `--json-file` to change the filenames, or `--json-only` to write only the crawl JSON without generating an HTML visualization (no `pyvis` required).
 
 Blue nodes are internal pages, green nodes are internal resource files, orange nodes are external links, and red nodes have errors. Hover over a node to see its URL and any errors.
 
